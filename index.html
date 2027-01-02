@@ -139,7 +139,7 @@ input[type=checkbox], input[type=radio] { width: 22px; height: 22px; accent-colo
 .stack { display: grid; gap: 8px; } .stack button { min-height: 52px; display: flex; justify-content: space-between; align-items: center; }
 .actions { position: sticky; bottom: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 -16px; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--grid); }
 .actions button { min-height: 50px; } .actions .primary { order: 1; } .actions button:only-child { grid-column: 1 / -1; }
-.seg.four { grid-template-columns: repeat(4, 1fr); } .seg.four button { padding: 8px 4px; }
+.seg.range { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; } .seg.range button { display: block; min-height: 44px; padding: 8px 4px; }
 #share-text { resize: none; }
 @media (min-width: 700px) {
   body { --tabs: 0px; } body:has(.dock) { --dock: 0px; }
@@ -150,7 +150,7 @@ input[type=checkbox], input[type=radio] { width: 22px; height: 22px; accent-colo
   nav a[aria-current] { background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
   nav svg { width: 20px; height: 20px; }
   .dock { position: static; padding: 12px 0 0; background: none; border: 0; }
-  .seg:not(.four) { width: auto; } .tiles { grid-template-columns: repeat(4, 1fr); }
+  .seg:not(.range) { width: auto; } .tiles { grid-template-columns: repeat(4, 1fr); }
   dialog { width: 440px; margin: auto; border-width: 1px; border-radius: 16px; }
 }
 </style>
@@ -634,12 +634,15 @@ function earlierDialog(kind) {
     <button type="button" data-act="${kind}-other">Указать точное время</button></div>`);
 }
 function shareDialog() {
-  const day = page() === 'day' ? shownDay() : today(), option = (v, text) => `<button type="button" data-act="share-range" data-day="${day}" data-n="${v}">${text}</button>`;
-  openDialog('Поделиться записями', `<div class="seg four row" role="group" aria-label="Период">${option(1, day === today() ? 'Сегодня' : shortDate(day))}${option(7, '7 дней')}${option(30, '30 дней')}${option(0, 'Всё')}</div>
+  const t = today(), y = shiftDay(t, -1), day = page() === 'day' ? shownDay() : t;
+  const option = (n, text, key = t) => `<button type="button" data-act="share-range" data-day="${key}" data-n="${n}">${text}</button>`;
+  // Открытый в приложении более ранний день добавляется к «Сегодня» и «Вчера».
+  const single = (day < y ? option(1, shortDate(day), day) : '') + option(1, 'Сегодня') + option(1, 'Вчера', y);
+  openDialog('Поделиться записями', `<div class="stack" role="group" aria-label="Период"><div class="seg range">${single}</div><div class="seg range">${option(7, '7 дней')}${option(30, '30 дней')}${option(0, 'Всё')}</div></div>
     <label class="f">Текст сообщения<textarea id="share-text" rows="9" readonly></textarea></label>
     <div class="two"><button type="button" data-act="share-copy">Скопировать</button><button type="button" class="primary" data-act="share-send">Отправить</button></div>`);
   if (!navigator.share) { const b = $('[data-act=share-send]'); b.hidden = true; b.parentElement.style.gridTemplateColumns = '1fr'; }
-  $('#dlg [data-act=share-range]').click();
+  $(`#dlg [data-n="1"][data-day="${day}"]`).click();
 }
 const shownDay = () => ui.day ?? today();
 const actions = {
