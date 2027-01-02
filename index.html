@@ -102,12 +102,13 @@ body { --tabs: calc(58px + env(safe-area-inset-bottom)); --dock: 0px; }
 body:has(.dock) { --dock: 80px; }
 .wrap { padding: calc(8px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) calc(var(--tabs) + var(--dock) + 16px) max(12px, env(safe-area-inset-left)); }
 header { flex-wrap: nowrap; justify-content: space-between; margin-bottom: 8px; }
-header > b, #kid { font-size: 18px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#settings, .daynav button { width: 48px; min-height: 48px; padding: 0; font-size: 20px; flex: none; }
+header > b, #kid { margin-right: auto; font-size: 18px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#share { display: grid; place-items: center; }
+#share, #settings, .daynav button { width: 48px; min-height: 48px; padding: 0; font-size: 20px; flex: none; }
 nav { position: fixed; z-index: 3; inset: auto 0 0; margin: 0; gap: 0; height: var(--tabs); padding-bottom: env(safe-area-inset-bottom); background: var(--surface); border-top: 1px solid var(--border); }
 nav a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; border-radius: 0; font-size: 13px; }
 nav a[aria-current] { color: var(--accent); background: none; box-shadow: none; }
-nav svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+nav svg, #share svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .daynav { flex-wrap: nowrap; margin-bottom: 8px; }
 .daynav h1 { font-size: 18px; }
 .card { padding: 14px; margin-bottom: 10px; }
@@ -138,15 +139,18 @@ input[type=checkbox], input[type=radio] { width: 22px; height: 22px; accent-colo
 .stack { display: grid; gap: 8px; } .stack button { min-height: 52px; display: flex; justify-content: space-between; align-items: center; }
 .actions { position: sticky; bottom: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 -16px; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--grid); }
 .actions button { min-height: 50px; } .actions .primary { order: 1; } .actions button:only-child { grid-column: 1 / -1; }
+.seg.four { grid-template-columns: repeat(4, 1fr); } .seg.four button { padding: 8px 4px; }
+#share-text { resize: none; }
 @media (min-width: 700px) {
   body { --tabs: 0px; } body:has(.dock) { --dock: 0px; }
   .wrap { padding: 16px 16px 80px; }
   nav { position: static; order: -1; margin-right: auto; height: auto; padding: 0; gap: 4px; background: none; border: 0; }
+  header > b, #kid { margin-right: 0; }
   nav a { flex-direction: row; gap: 8px; padding: 10px 14px; border-radius: 8px; font-size: 16px; }
   nav a[aria-current] { background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
   nav svg { width: 20px; height: 20px; }
   .dock { position: static; padding: 12px 0 0; background: none; border: 0; }
-  .seg { width: auto; } .tiles { grid-template-columns: repeat(4, 1fr); }
+  .seg:not(.four) { width: auto; } .tiles { grid-template-columns: repeat(4, 1fr); }
   dialog { width: 440px; margin: auto; border-width: 1px; border-radius: 16px; }
 }
 </style>
@@ -289,6 +293,25 @@ function forecast(info, asleep) {
     : `Чтобы набрать норму до полуночи без других снов, уложите до ${hm(info.to - left)}.`;
 }
 
+// Ночь относится к дню, вечером которого началась, даже если ребёнок заснул после полуночи.
+const nightKey = s => new Date(s.start).getHours() < 12 ? shiftDay(dayKey(s.start), -1) : dayKey(s.start);
+
+// Текст для отправки: дата, пробуждение, дневные сны, засыпание вечером. Неизвестные строки пропускаются.
+function shareText(c, from, to) {
+  const sleeps = c.sleeps.filter(s => s.start < dayStart(to, 2) && endOf(s) >= dayStart(from, -1)), days = [];
+  for (let key = from; key <= to; key = shiftDay(key, 1)) {
+    const night = k => sleeps.filter(s => isNight(s) && nightKey(s) === k);
+    const up = night(shiftDay(key, -1)).at(-1)?.end, bed = night(key)[0]?.start;
+    const lines = [
+      up ? `Пробуждение ${hm(up)}` : '',
+      ...sleeps.filter(s => !isNight(s) && dayKey(s.start) === key).map(s => `Дневной сон ${s.end ? `${hm(s.start)}-${hm(s.end)}` : `с ${hm(s.start)}`}`),
+      bed ? `Вечером уложили в ${hm(bed)}` : ''
+    ].filter(Boolean);
+    if (lines.length) days.push([`${key.slice(8)}.${key.slice(5, 7)}`, ...lines].join('\n'));
+  }
+  return days.join('\n\n');
+}
+
 function statistics(c, days) {
   const t = today(), first = c.sleeps.length ? dayKey(c.sleeps[0].start) : t;
   const list = [];
@@ -299,8 +322,7 @@ function statistics(c, days) {
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
   // Ночь объединяет все ночные записи от полудня до полудня.
   const nights = {};
-  const noonShift = s => { const d = new Date(s.start); return d.getHours() < 12 ? shiftDay(dayKey(s.start), -1) : dayKey(s.start); };
-  c.sleeps.filter(isNight).forEach(s => (nights[noonShift(s)] ??= []).push(s));
+  c.sleeps.filter(isNight).forEach(s => (nights[nightKey(s)] ??= []).push(s));
   const done = Object.entries(nights).filter(([k, a]) => k >= shiftDay(t, -days) && k < t && a.every(s => s.end)).map(([k, a]) => ({ k, a }));
   const fromNoon = (k, ts) => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes() + (dayKey(ts) > k ? 1440 : 0); };
   const clock = m => m === null ? null : `${pad(Math.floor(Math.round(m) / 60) % 24)}:${pad(Math.round(m) % 60)}`;
@@ -326,6 +348,7 @@ function paint(sel, html) {
   if (id && document.activeElement?.id !== id) document.getElementById(id)?.focus({ preventScroll: true });
 }
 const ICON = {
+  share: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7.5 7.5 12 3l4.5 4.5M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>',
   day: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg>',
   stats: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-8M12 20V4M19 20v-5"/></svg>'
 };
@@ -342,7 +365,7 @@ function render() {
   const p = page();
   paint('#head', `<nav aria-label="Разделы"><a href="#day" ${p === 'day' ? 'aria-current="page"' : ''}>${ICON.day}Сегодня</a><a href="#stats" ${p === 'stats' ? 'aria-current="page"' : ''}>${ICON.stats}Статистика</a></nav>
     ${state.children.length > 1 ? `<select id="kid" aria-label="Ребёнок">${state.children.map(k => `<option value="${esc(k.id)}" ${k.id === c.id ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select>` : `<b>${esc(c.name)}</b>`}
-    <button id="settings" data-act="settings" aria-label="Настройки" title="Настройки">⚙</button>`);
+    <button id="share" data-act="share" aria-label="Поделиться" title="Поделиться">${ICON.share}</button><button id="settings" data-act="settings" aria-label="Настройки" title="Настройки">⚙</button>`);
   paint('#view', p === 'stats' ? statsView(c) : dayView(c));
 }
 
@@ -610,6 +633,14 @@ function earlierDialog(kind) {
     `<button type="button" data-act="${kind}" data-ago="${n}"><span>${n} мин назад</span><span class="muted">${hm(now() - n * MIN)}</span></button>`).join('')}
     <button type="button" data-act="${kind}-other">Указать точное время</button></div>`);
 }
+function shareDialog() {
+  const day = page() === 'day' ? shownDay() : today(), option = (v, text) => `<button type="button" data-act="share-range" data-day="${day}" data-n="${v}">${text}</button>`;
+  openDialog('Поделиться записями', `<div class="seg four row" role="group" aria-label="Период">${option(1, day === today() ? 'Сегодня' : shortDate(day))}${option(7, '7 дней')}${option(30, '30 дней')}${option(0, 'Всё')}</div>
+    <label class="f">Текст сообщения<textarea id="share-text" rows="9" readonly></textarea></label>
+    <div class="two"><button type="button" data-act="share-copy">Скопировать</button><button type="button" class="primary" data-act="share-send">Отправить</button></div>`);
+  if (!navigator.share) { const b = $('[data-act=share-send]'); b.hidden = true; b.parentElement.style.gridTemplateColumns = '1fr'; }
+  $('#dlg [data-act=share-range]').click();
+}
 const shownDay = () => ui.day ?? today();
 const actions = {
   earlier: b => earlierDialog(b.dataset.kind),
@@ -643,6 +674,29 @@ const actions = {
   next() { const k = shiftDay(shownDay(), 1); ui.day = k >= today() ? null : k; render(); },
   'open-day'(b) { ui.day = b.dataset.day === today() ? null : b.dataset.day; location.hash = '#day'; scrollTo(0, 0); },
   period(b) { ui.period = Number(b.dataset.n); render(); },
+  share: shareDialog,
+  'share-range'(b) {
+    const c = kid(), n = Number(b.dataset.n), to = n === 1 ? b.dataset.day : today();
+    const text = c.sleeps.length ? shareText(c, n ? shiftDay(to, 1 - n) : dayKey(c.sleeps[0].start), to) : '';
+    document.querySelectorAll('#dlg [data-act=share-range]').forEach(x => x.setAttribute('aria-pressed', x === b));
+    $('#share-text').value = text;
+    $('#share-text').scrollTop = 0;
+    document.querySelectorAll('[data-act=share-copy], [data-act=share-send]').forEach(x => { x.disabled = !text; });
+    $('#dlg .err').textContent = text ? '' : 'За этот период записей нет';
+  },
+  async 'share-copy'() {
+    const el = $('#share-text');
+    let ok = false;
+    try { await navigator.clipboard.writeText(el.value); ok = true; }
+    catch { el.select(); ok = document.execCommand('copy'); } // запасной путь для файла с диска
+    if (!ok) return fail('Не удалось скопировать. Выделите текст и скопируйте вручную');
+    $('#dlg').close();
+    toast('Скопировано, вставьте текст в чат');
+  },
+  async 'share-send'() {
+    try { await navigator.share({ text: $('#share-text').value }); $('#dlg').close(); }
+    catch (e) { if (e.name !== 'AbortError') fail('Не удалось открыть отправку. Скопируйте текст'); }
+  },
   settings: settingsDialog,
   'child-add': childDialog,
   'child-del'() {
